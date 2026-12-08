@@ -1,8 +1,10 @@
 // pages/admin/AdminAdsPage.jsx — route: /admin/ads
 // Monetised Home placements: every booking with the REASON behind its price, removal with a message to the seller
 // (and a refund choice), manual price overrides (fixed / multiplier / blackout), placement rates & lanes, settings.
+// NEW tab "External services": the order queue for Meta/Google ads, owned channels, SEO and creatives (see components/admin/ext).
+// Deep links (notifications): /ads?tab=external&order=<id>  or  /ads?tab=external&overdue=1
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ChevronDown, Loader2, RefreshCw, Trash2, X, AlertTriangle, Megaphone, Package } from "lucide-react";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { money, fmtDateTime, istDateKey } from "../../components/growSeller/ads/adsHelpers.js";
@@ -10,9 +12,10 @@ import {
     adminGetPlacements, adminPatchPlacement, adminPatchSettings, adminGetOverrides, adminCreateOverride,
     adminDeleteOverride, adminGetPricing, adminGetBookings, adminRemoveBooking,
 } from "../../utils/adminAdsApi.js";
+import AdminExtPage from "../../components/admin/ext/AdminExtPage.jsx";
 
 const INK = "#141B22", MUTED = "#5B6672", HAIR = "rgba(20,27,34,0.10)", PRIMARY = "#0B5563", GOOD = "#12794A", BAD = "#B3261E", WARN = "#92600A";
-const TABS = [["bookings", "Bookings"], ["pricing", "Pricing & overrides"], ["placements", "Placements"], ["settings", "Settings"]];
+const TABS = [["bookings", "Bookings"], ["pricing", "Pricing & overrides"], ["placements", "Placements"], ["settings", "Settings"], ["external", "External services"]];
 const inputCls = "min-h-[40px] w-full rounded-xl border bg-white px-3 text-[14px] outline-none focus:ring-2 focus:ring-[#0B7285]/40";
 
 const istToIso = (dayKey, hour) => new Date(Date.parse(`${dayKey}T00:00:00+05:30`) + Number(hour) * 3600000).toISOString();
@@ -504,6 +507,7 @@ function SettingsTab({ settings, token, flash, onSaved }) {
     };
     return (
         <section className="max-w-xl rounded-2xl border bg-white p-4" style={{ borderColor: HAIR }}>
+            <p className="mb-3 text-[12.5px]" style={{ color: MUTED }}>GST and the wallet reserve also apply to the External services tab.</p>
             <div className="grid gap-3">
                 <Field label="GST on ads (%)" hint="Added on top of the ad price. Shown to sellers before they pay."><input type="number" step="0.01" min="0" max="40" value={v.gstPercent} onChange={(e) => setV({ ...v, gstPercent: e.target.value })} className={inputCls} style={{ borderColor: HAIR }} /></Field>
                 <Field label="Minimum credits kept in the wallet (₹)" hint="An ad can never push a seller below this, so their listings stay visible on Home (the feed hides sellers under ₹1)."><input type="number" step="0.01" min="0" value={v.minWalletReserve} onChange={(e) => setV({ ...v, minWalletReserve: e.target.value })} className={inputCls} style={{ borderColor: HAIR }} /></Field>
@@ -522,7 +526,16 @@ function SettingsTab({ settings, token, flash, onSaved }) {
 export default function AdminAdsPage() {
     const nav = useNavigate();
     const { token } = useAuth();
-    const [tab, setTab] = useState("bookings");
+    const [sp, setSp] = useSearchParams();
+    // Read the deep link once, then clean the address bar so a refresh does not reopen the same order.
+    const [deep] = useState(() => ({
+        tab: sp.get("tab") === "external" ? "external" : null,
+        order: sp.get("order"),
+        overdue: sp.get("overdue") === "1",
+    }));
+    useEffect(() => { if ([...sp.keys()].length) setSp({}, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const [tab, setTab] = useState(deep.tab || "bookings");
     const [data, setData] = useState({ loading: true, placements: [], settings: null, error: null });
     const [toast, setToast] = useState("");
 
@@ -541,8 +554,8 @@ export default function AdminAdsPage() {
             <div className="mb-4 flex items-center gap-3">
                 <button type="button" onClick={() => nav(-1)} aria-label="Back" className="rounded-xl border p-2" style={{ borderColor: HAIR }}><ArrowLeft className="h-5 w-5" /></button>
                 <div>
-                    <h1 className="text-[22px] font-extrabold leading-tight tracking-tight">Home ads</h1>
-                    <p className="text-[13px]" style={{ color: MUTED }}>Paid placements: bookings, the reasoning behind each price, takedowns and manual pricing.</p>
+                    <h1 className="text-[22px] font-extrabold leading-tight tracking-tight">Ads and marketing services</h1>
+                    <p className="text-[13px]" style={{ color: MUTED }}>Home page placements, plus Meta, Google, email and other services sold to sellers.</p>
                 </div>
             </div>
 
@@ -553,7 +566,9 @@ export default function AdminAdsPage() {
                 ))}
             </div>
 
-            {data.loading ? <p className="py-10 text-center text-[13px]" style={{ color: MUTED }}>Loading…</p>
+            {tab === "external" ? (
+                <AdminExtPage token={token} flash={flash} initialOrder={deep.order} initialOverdue={deep.overdue} />
+            ) : data.loading ? <p className="py-10 text-center text-[13px]" style={{ color: MUTED }}>Loading…</p>
                 : data.error ? <><Err>{data.error}</Err><button type="button" onClick={load} className="mt-3 rounded-xl border px-4 py-2 text-[13.5px] font-bold" style={{ borderColor: HAIR }}>Try again</button></>
                     : (
                         <>
@@ -564,7 +579,7 @@ export default function AdminAdsPage() {
                         </>
                     )}
 
-            <div role="status" aria-live="polite" className={`fixed inset-x-0 bottom-5 z-50 mx-auto w-fit max-w-[92vw] rounded-2xl px-4 py-2.5 text-[13.5px] font-semibold text-white shadow-lg transition-all ${toast ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0"}`} style={{ background: INK }}>{toast}</div>
+            <div role="status" aria-live="polite" className={`fixed inset-x-0 bottom-5 z-[70] mx-auto w-fit max-w-[92vw] rounded-2xl px-4 py-2.5 text-[13.5px] font-semibold text-white shadow-lg transition-all ${toast ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0"}`} style={{ background: INK }}>{toast}</div>
         </div>
     );
 }
