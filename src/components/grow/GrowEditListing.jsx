@@ -10,26 +10,28 @@ import { fetchSellerSubmissionDetail, updateSellerProductSubmission } from "../.
 import { fetchListingPolicyOptions } from "../../utils/sellerListingApi.js";
 import { submissionToInitialValues } from "../seller/listingForm/EditListingModal.jsx";
 import DispatchingLocationsPicker from "../seller/listingForm/DispatchingLocationsPicker.jsx";
-import MarketingServicePicker from "../seller/listingForm/MarketingServicePicker.jsx";
 import { VALIDITY_OPTIONS, validityLabel, resolveValidityHours } from "../../shared/listingValidity.js";
-import { normalizeServiceKeys } from "../../shared/marketingServices.js";
+import CommissionPicker from "../seller/listingForm/CommissionPicker.jsx";
+import { DEFAULT_COMMISSION_PERCENT, clampCommission, isValidCommission, parseCommission } from "../../shared/marketingServices.js";
+import GrowProductPhotos from "./GrowProductPhotos.jsx";
 import { GrowBuyerAccessLive, Seg, YN, Field } from "./GrowBuyerAccess.jsx";
 import "./grow-access.css";
 
 const GST_LABEL = "GST is fixed for this product";
-const ALIAS = { identity: "identity", dispatch: "delivery", delivery: "delivery", policies: "policies", terms: "policies" };
+const ALIAS = { identity: "identity", photos: "photos", dispatch: "delivery", delivery: "delivery", policies: "policies", terms: "policies" };
 const TITLES = {
     validity: ["Listing validity", "How long it stays live"],
     identity: ["Product", "Locked once approved"],
+    photos: ["Product photos", "Add or change photos"],
     packaging: ["Packaging & minimum order", "MOQ and samples"],
     pricing: ["Tax & pricing", "Price, GST, discounts"],
     fulfilment: ["Fulfilment", "Stock or lead time"],
     delivery: ["Delivery", "Where you ship"],
     policies: ["Terms", "Returns and warranty"],
-    marketing: ["Marketing & promotion", "Promotion budget"],
+    marketing: ["Commission", "Higher commission, higher rank"],
     customPricing: ["Buyer access & pricing", "Who sees it, special prices"],
 };
-const ORDER = ["validity", "identity", "packaging", "pricing", "fulfilment", "delivery", "policies", "marketing", "customPricing"];
+const ORDER = ["validity", "identity", "photos", "packaging", "pricing", "fulfilment", "delivery", "policies", "marketing", "customPricing"];
 
 const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const num = (s) => String(s).replace(/[^\d.]/g, "");
@@ -65,7 +67,8 @@ function computeMissing(f, only) {
     add(!f.dispatchingLocations?.country, "delivery", "dispatchingLocations", "Dispatching locations");
     add(!f.returnPolicyKey, "policies", "returnPolicyKey", "Return policy");
     add(!f.warrantyKey, "policies", "warrantyKey", "Warranty");
-    add(!Array.isArray(f.marketingServices), "marketing", "marketingServices", "Marketing plan");
+    // add(!Array.isArray(f.marketingServices), "marketing", "marketingServices", "Marketing plan");
+    add(!isValidCommission(f.marketingCommissionPercent), "marketing", "marketingCommissionPercent", "Commission");
     return m;
 }
 
@@ -97,6 +100,7 @@ export default function GrowEditListing({ token, submissionId, focusSection, onC
     const [busy, setBusy] = useState(false);
     const accessRef = useRef(null);
     const bodyRef = useRef(null);
+    const origPct = useRef(null);
     const rootRef = useRef(null);
     const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
 
@@ -115,8 +119,10 @@ export default function GrowEditListing({ token, submissionId, focusSection, onC
                 sampleUnitBasis: "per_unit",
                 sampleQuantity: s.sample_quantity != null ? String(s.sample_quantity) : "",
                 brandItemMatch: hasPackaging ? { id: iv.genericProductBrandId ?? null, unit: iv.unit, packSize: iv.packSize, masterPackSize: iv.masterPackSize } : null,
+                marketingCommissionPercent: s.marketing_commission_percent != null ? clampCommission(s.marketing_commission_percent) : DEFAULT_COMMISSION_PERCENT,
                 buyerAccessDraft: { mode: "public", buyers: [] },
             });
+            origPct.current = s.marketing_commission_percent != null ? clampCommission(s.marketing_commission_percent) : DEFAULT_COMMISSION_PERCENT;
             setPhase("ready");
         });
         return () => { dead = true; };
@@ -167,6 +173,7 @@ export default function GrowEditListing({ token, submissionId, focusSection, onC
 
     const save = async () => {
         setBanner("");
+        if (only === "photos") { onClose?.(); return; }   // photo requests are sent as they're added
         if (missing.length) {
             setShowErr(true);
             setBanner(`Please complete: ${missing.slice(0, 4).map((m) => m.label).join(", ")}${missing.length > 4 ? `, +${missing.length - 4} more` : ""}.`);
@@ -200,12 +207,14 @@ export default function GrowEditListing({ token, submissionId, focusSection, onC
                     ];
                 }
             }
+            const { marketingServices: _ms, marketingLegacyPercent: _lp, marketingCommissionPercent: cp, ...rest } = f;
+
             const payload = {
-                ...f,
+                ...rest,
                 hasOuterPack: !!f.hasOuterPack, sampleAvailable: !!f.sampleAvailable,
                 gstInclusive: !!f.gstInclusive, freightIncluded: !!f.freightIncluded,
                 validityHours: resolveValidityHours(f.validityHours),
-                marketingServices: Array.isArray(f.marketingServices) ? normalizeServiceKeys(f.marketingServices) : null,
+                ...(Number(cp) !== origPct.current ? { marketingCommissionPercent: parseCommission(cp) } : {}),
                 genericProductBrandId: f.brandItemMatch?.id || null,
                 moq: String(Math.max(1, Math.round(Number(f.moq) || 0))),
                 pricingTouched: false,
@@ -220,7 +229,7 @@ export default function GrowEditListing({ token, submissionId, focusSection, onC
     };
 
     const title = only ? (TITLES[only]?.[0] || "Edit listing") : "Edit listing";
-    const saveLabel = only === "customPricing" ? "Save buyer prices" : "Save changes";
+    const saveLabel = only === "customPricing" ? "Save buyer prices" : only === "photos" ? "Done" : "Save changes";
 
     return (
         <div className="gax gax-edit" ref={rootRef} data-lenis-prevent="" data-scroll-lock-allow="">
@@ -249,7 +258,13 @@ export default function GrowEditListing({ token, submissionId, focusSection, onC
                     {show("identity") && (
                         <Sec id="identity" only={only} open={open} setOpen={setOpen} count={0}>
                             <div className="gax-fixed"><small>Product</small><b>{f.productName}</b>{f.brandName && <div style={{ color: "var(--g-blue)", fontWeight: 700, fontSize: ".9rem" }}>{f.brandName}</div>}</div>
-                            <p className="gax-cap">Name and brand are locked after approval.</p>
+                            <p className="gax-cap">Name and brand are locked after approval. To change photos, use the Photos section.</p>
+                        </Sec>
+                    )}
+
+                    {show("photos") && (
+                        <Sec id="photos" only={only} open={open} setOpen={setOpen} count={0}>
+                            <GrowProductPhotos token={token} submissionId={submissionId} />
                         </Sec>
                     )}
 
@@ -281,7 +296,7 @@ export default function GrowEditListing({ token, submissionId, focusSection, onC
                                     on={(b) => setF((x) => ({ ...x, priceBasis: b, basePrice: convertPrice(x.basePrice, x.priceBasis, b, pack, master) }))}
                                     o={[["per_unit", f.unit || "Unit"], ["per_pack", "Pack"], ...(f.hasOuterPack ? [["per_master_pack", "Master Pack"]] : [])]} />
                             </Field>
-                            <Field label="Price *" bad={bad("basePrice")} cap={pricing > 0 ? `Buyers pay about ₹${pricing.toLocaleString("en-IN")} per ${saleU} including GST.` : ""}>
+                            <Field label="Price *" bad={bad("basePrice")} cap={pricing > 0 ? `Buyers pay about ₹${pricing.toLocaleString("en-IN")} per ${saleU} with GST.` : ""}>
                                 <div className="gax-inp"><span className="pre">₹</span><input inputMode="decimal" value={f.basePrice} onChange={(e) => set("basePrice", num(e.target.value))} /></div>
                             </Field>
                             <Field label="Price with GST? *" bad={bad("gstInclusive")}><YN v={f.gstInclusive} on={(v) => set("gstInclusive", v)} /></Field>
@@ -344,8 +359,7 @@ export default function GrowEditListing({ token, submissionId, focusSection, onC
 
                     {show("marketing") && (
                         <Sec id="marketing" only={only} open={open} setOpen={setOpen} count={countFor("marketing")}>
-                            <MarketingServicePicker value={f.marketingServices} onChange={(v) => set("marketingServices", v)}
-                                legacyPercent={f.marketingLegacyPercent} exampleOrderValue={pricing * (Number(f.moq) || 1)} error={bad("marketingServices")} />
+                            <CommissionPicker value={f.marketingCommissionPercent} onChange={(v) => set("marketingCommissionPercent", v)} error={bad("marketingCommissionPercent")} />
                         </Sec>
                     )}
 
@@ -358,7 +372,7 @@ export default function GrowEditListing({ token, submissionId, focusSection, onC
             </div>
 
             <div className="gax-ef">
-                <button type="button" className="gax-gh" onClick={onClose}>Cancel</button>
+                {only !== "photos" && <button type="button" className="gax-gh" onClick={onClose}>Cancel</button>}
                 <button type="button" className="gax-go" disabled={busy || phase !== "ready"} onClick={save}>{busy ? "Saving…" : saveLabel}</button>
             </div>
         </div>

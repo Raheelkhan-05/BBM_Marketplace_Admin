@@ -212,9 +212,9 @@ export function fetchAllMySubmissions(token, { onFirstPage } = {}) {
     return run.then((res) => { if (res?.success) onFirstPage?.(res.items); return res; });
 }
 
-export async function bulkUpdateMarketing(token, { submissionIds, mode, services }) {
+export async function bulkUpdateMarketing(token, { submissionIds, percent }) {
     return authedJson(`/seller/catalog/marketing/bulk`, token, {
-        method: "PATCH", body: JSON.stringify({ submissionIds, mode, services }),
+        method: "PATCH", body: JSON.stringify({ submissionIds, percent }),
     });
 }
 
@@ -271,11 +271,11 @@ export const bulkVisibility = (token, ids, payload) =>
     bulkChunked("/seller/catalog/bulk/visibility", token, ids, payload);
 
 // Same chunking for the existing marketing endpoint.
-export async function bulkMarketingChunked(token, { ids, mode, services }) {
+export async function bulkMarketingChunked(token, { ids, percent }) {
     const updated = [], skipped = [];
     for (let i = 0; i < ids.length; i += BULK_CHUNK) {
         let res = null;
-        try { res = await bulkUpdateMarketing(token, { submissionIds: ids.slice(i, i + BULK_CHUNK), mode, services }); } catch { res = null; }
+        try { res = await bulkUpdateMarketing(token, { submissionIds: ids.slice(i, i + BULK_CHUNK), percent }); } catch { res = null; }
         if (res?.items?.length) updated.push(...res.items);
         if (!res?.success) {
             return { success: false, partial: updated.length > 0, updated, skipped, message: res?.message || "Network error. Check your connection and try again." };

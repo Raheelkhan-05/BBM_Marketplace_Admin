@@ -1,6 +1,7 @@
 // src/utils/bulkExcel.js
 // Template download + upload reading. exceljs is loaded on demand (it is large).
 import { COLUMNS, MAX_ROWS, SAMPLE_PREFIX, getLists, sampleRows, normHeader } from "./bulkSchema.js";
+import { COMMISSION_MIN, COMMISSION_MAX, DEFAULT_COMMISSION_PERCENT } from "../shared/marketingServices.js";
 
 const loadExcel = async () => { const m = await import("exceljs"); return m.default || m; };
 
@@ -82,6 +83,7 @@ export function buildTemplate(ExcelJS, { policy }) {
         if (DEP[c.key]) spec = { type: "custom", allowBlank: true, formulae: [DEP[c.key].valid], ...stop("Not needed yet", DEP[c.key].msg) };
         else if (c.kind === "list") spec = { type: "list", allowBlank: true, formulae: [refs[c.list]], ...stop("Pick from the list", "Choose one of the values from the dropdown.") };
         else if (c.kind === "int") spec = { type: "whole", operator: "greaterThanOrEqual", allowBlank: true, formulae: [c.min], ...stop("Whole number", `Write a whole number, ${c.min} or more.`) };
+        else if (c.kind === "pct") spec = { type: "decimal", operator: "between", allowBlank: true, formulae: [COMMISSION_MIN, COMMISSION_MAX], ...stop("Commission %", `Write a number from ${COMMISSION_MIN} to ${COMMISSION_MAX}.`) };
         else if (c.kind === "dec") spec = { type: "decimal", operator: "greaterThan", allowBlank: true, formulae: [0], ...stop("Number", "Write a number above 0.") };
         if (!spec) return;
         if (c.note) Object.assign(spec, { showInputMessage: true, promptTitle: c.header.slice(0, 32), prompt: c.note.slice(0, 250) });
@@ -137,7 +139,7 @@ export function buildTemplate(ExcelJS, { policy }) {
         ["• Ready stock needs Stock Available. Made after order needs Days To Make.", false],
         ["• Minimum Order and Stock Available are counted in Packs, or in Master Packs when there is an outer pack.", false],
         ["• Where Do You Deliver: pick one. For anything except All of India, you choose the states and cities with checkboxes on the website. Nothing to type here.", false],
-        ["• Promo columns: Yes adds that promotion. Empty means No. Product Listing is always included.", false],
+        [`• Commission %: the share of each order you pay us, from ${COMMISSION_MIN} to ${COMMISSION_MAX}. A higher commission ranks your product higher. Empty means ${DEFAULT_COMMISSION_PERCENT}.`, false],
         ["• If the product is already on the marketplace, its unit, pack size and GST are fixed and replace what you typed.", false],
         ["• Quantity discounts, photos, documents and who can buy are added on the website, not in this file.", false],
     ];

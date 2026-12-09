@@ -7,7 +7,8 @@
 // page (every problem there has its own field, message and "jump to it" link). Delivery states and cities
 // are NOT in the sheet any more: the seller picks them on the website with checkboxes.
 import { VALIDITY_OPTIONS } from "../shared/listingValidity.js";
-import { MARKETING_SERVICES, normalizeServiceKeys } from "../shared/marketingServices.js";
+// import { MARKETING_SERVICES, normalizeServiceKeys } from "../shared/marketingServices.js";
+import { DEFAULT_COMMISSION_PERCENT, COMMISSION_MIN, COMMISSION_MAX, parseCommission, isValidCommission, sumServicePercent } from "../shared/marketingServices.js";
 import { validateDelivery } from "../components/grow/GrowDeliveryPicker.jsx";
 
 export const MAX_ROWS = 200;
@@ -22,7 +23,7 @@ export const MODES = [["all", "All of India"], ["exclude", "All India except som
 const FULFIL_ALIAS = { "made-to-order": "made_to_order", "made to order": "made_to_order" };
 const MODE_ALIAS = { "all except some": "exclude" };
 export const VALIDITY = VALIDITY_OPTIONS.filter((o) => o.hours >= 24); // the "1 min" test option is left out
-export const SERVICES = MARKETING_SERVICES.filter((s) => !s.required); // Product Listing is always on
+// export const SERVICES = MARKETING_SERVICES.filter((s) => !s.required); // Product Listing is always on
 
 /* kind: text | list | int | dec ; req = always required ; cond = required only in some cases */
 const C = (key, header, o = {}) => ({ key, header, w: 16, req: false, cond: false, kind: "text", ...o });
@@ -49,11 +50,17 @@ export const COLUMNS = [
     C("mode", "Where Do You Deliver", { req: true, kind: "list", list: "mode", w: 24, note: "Pick one. If you choose anything except All of India, you will pick the states and cities on the website after upload." }),
     C("ret", "Return Policy", { req: true, kind: "list", list: "ret", w: 30, note: "Pick from the list." }),
     C("war", "Warranty", { req: true, kind: "list", list: "war", w: 26, note: "Pick from the list." }),
-    ...SERVICES.map((s) => C(`svc_${s.key}`, `Promo - ${s.label}`, {
-        kind: "list", list: "yn", w: 18, note: `Choose Yes to add this promotion (+${s.percent}%). Empty means No. Product Listing (+0.25%) is always included.`,
-    })),
+    C("commission", "Commission %", { kind: "pct", w: 14, note: `Optional. What share of each order you pay us, from ${COMMISSION_MIN} to ${COMMISSION_MAX}. A higher commission ranks your product higher. Empty means ${DEFAULT_COMMISSION_PERCENT}.` }),
     C("note", "Note For Us", { w: 30, note: "Optional. Anything our team should know." }),
 ];
+
+/** Commission of a draft: new drafts have `cp`; older drafts only have the old `ms` service list. */
+export const commissionOf = (P) => {
+    const v = parseCommission(P?.cp);
+    if (v !== null) return v;
+    if (P?.cp === undefined && Array.isArray(P?.ms)) return parseCommission(sumServicePercent(P.ms)) ?? DEFAULT_COMMISSION_PERCENT;
+    return P?.cp === undefined ? DEFAULT_COMMISSION_PERCENT : NaN;
+};
 
 export const getLists = (policy) => ({
     yn: YES_NO, unit: UNITS, gst: GST.map(String), basis: BASIS.map((b) => b[1]), fulfil: FULFIL.map((f) => f[1]),
@@ -86,7 +93,7 @@ export const blankItem = () => ({
     u: "", ps: "", op: null, mps: "", moq: "", sm: null, sq: "",
     gst: "", price: "", basis: "", inc: null, fr: null, val: "", sl: [],
     ful: "", stock: "", lead: "", dl: { mode: "", exS: [], exC: {}, inS: [], inC: {} },
-    ret: "", war: "", ms: normalizeServiceKeys([]),
+    ret: "", war: "", cp: DEFAULT_COMMISSION_PERCENT,
     ba: { mode: "public", buyers: [] },
 });
 
@@ -191,12 +198,12 @@ export function parseRow(raw, ctx) {
     const war = ctx.policy.war.find((o) => norm(o.label) === norm(raw.war) || norm(o.key) === norm(raw.war));
     if (war) P.war = war.key; else if (filled("war")) fix("war", "war", `"${raw.war}" is not in the Warranty list.`);
 
-    const on = [];
-    for (const s of SERVICES) {
-        const v = yn(raw[`svc_${s.key}`]);
-        if (v === true) on.push(s.key);
+    P.cp = DEFAULT_COMMISSION_PERCENT;
+    if (filled("commission")) {
+        const c = parseCommission(raw.commission);
+        if (c !== null) P.cp = c;
+        else fix("commission", "cp", `Commission % must be a number from ${COMMISSION_MIN} to ${COMMISSION_MAX}. ${DEFAULT_COMMISSION_PERCENT}% was used. You can change it on the next screen.`);
     }
-    P.ms = normalizeServiceKeys(on);
     P.note = String(raw.note || "").trim().slice(0, 500);
     return { data: P, fixes, notes };
 }
@@ -276,6 +283,8 @@ export function validateData(P, statesTotal = 0) {
     if (!P.ret) add("terms", "ret", "Choose a return policy.");
     if (!P.war) add("terms", "war", "Choose a warranty.");
 
+    if (!isValidCommission(commissionOf(P))) add("promo", "cp", `Choose a commission from ${COMMISSION_MIN}% to ${COMMISSION_MAX}%.`);
+
     if (P.ba?.mode === "restricted" && !P.ba.buyers.length) add("access", "ba", "Add at least one buyer, or choose “Everyone can see it”.");
     return out;
 }
@@ -304,13 +313,13 @@ export function sampleRows(policy) {
             name: `${SAMPLE_PREFIX} Premium Stainless Steel Hinges`, hasBrand: "Yes", brand: "Acme Hardware", unit: "Pieces", packSize: 4,
             outer: "No", moq: 10, sample: "Yes", sampleQty: 2, gst: 18, basis: "Per Pack", price: 250, inc: "No", fr: "Yes",
             valid: "1 month", fulfil: "Ready stock", stock: 500, mode: "All of India", ret, war,
-            svc_category_visibility: "Yes", svc_buyer_discovery: "Yes", note: "Sample row. Delete or overwrite it.",
+            commission: 5, note: "Sample row. Delete or overwrite it.",
         },
         {
             name: `${SAMPLE_PREFIX} Industrial Lubricant Oil`, hasBrand: "Yes", brand: "FlowTech", unit: "Litres", packSize: 5,
             outer: "Yes", packsPerOuter: 4, moq: 3, sample: "No", gst: 18, basis: "Per Master Pack", price: 4200, inc: "Yes", fr: "No",
             valid: "2 weeks", fulfil: "Made after order", lead: 7, mode: "Only some places",
-            ret, war, svc_targeted_promotions: "Yes", note: "You choose the states and cities on the website.",
+            ret, war, commission: 10, note: "You choose the states and cities on the website.",
         },
         {
             name: `${SAMPLE_PREFIX} Cotton Work Gloves`, hasBrand: "No", unit: "Dozen", packSize: 1, outer: "No", moq: 20,

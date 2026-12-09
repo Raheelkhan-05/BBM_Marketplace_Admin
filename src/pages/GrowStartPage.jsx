@@ -30,9 +30,9 @@ import useSellerProfileStatus from "../hooks/useSellerProfileStatus.js";
 import { WEEKDAYS, guessBusinessType } from "../components/seller/fieldConfigs.js";
 import { TRANSPORT_OPTIONS } from "../../shared/transportOptions.js";
 import { VALIDITY_OPTIONS, resolveValidityHours } from "../shared/listingValidity.js";
-import { normalizeServiceKeys } from "../shared/marketingServices.js";
+import { DEFAULT_COMMISSION_PERCENT, isValidCommission, parseCommission, sumServicePercent } from "../shared/marketingServices.js";
+import CommissionPicker from "../components/seller/listingForm/CommissionPicker.jsx";
 import { extractColorsFromImage } from "../utils/colorExtract.js";
-import MarketingServicePicker from "../components/seller/listingForm/MarketingServicePicker.jsx";
 import GrowAuthFlow, { toTop } from "../components/grow/GrowAuthFlow.jsx";
 import GrowBrandField from "../components/grow/GrowBrandField.jsx";
 import GrowDeliveryPicker, { blankDelivery, validateDelivery, buildDispatching, summarizeDelivery } from "../components/grow/GrowDeliveryPicker.jsx";
@@ -443,7 +443,7 @@ const blank = () => ({
     u: "", ps: "", op: null, mps: "", moq: "", sm: null, sq: "",
     gst: "", price: "", basis: "", inc: null, fr: null, val: "", sl: [],
     ful: "", stock: "", lead: "", dp: "", dd: "", ds: "", dl: blankDelivery(),
-    ret: "", war: "", ms: normalizeServiceKeys([]),
+    ret: "", war: "", cp: DEFAULT_COMMISSION_PERCENT,
     ba: { mode: "public", buyers: [] },
 });
 // when a catalogue match is lost, the fields it had locked go back to empty
@@ -541,10 +541,9 @@ export function Wizard({ token, say, onExit, onNeedOnboarding, onNeedLogin, onSu
         fetchDefaultListingTemplates(token).then((r) => {
             if (!r?.success) return;
             const d = r.defaults || {}, t = d.tax_legal?.data || {}, c = d.commercial_terms?.data || {};
-            setP((x) => ({
-                ...x, ret: t.returnPolicyKey ?? x.ret, war: t.warrantyKey ?? x.war,
-                ms: Array.isArray(c.marketingServices) ? normalizeServiceKeys(c.marketingServices) : x.ms,
-            }));
+            const savedCp = parseCommission(c.marketingCommissionPercent)
+                ?? (Array.isArray(c.marketingServices) ? parseCommission(sumServicePercent(c.marketingServices)) : null);
+            setP((x) => ({ ...x, ret: t.returnPolicyKey ?? x.ret, war: t.warrantyKey ?? x.war, cp: savedCp ?? x.cp }));
         });
     }, [token]);
 
@@ -844,9 +843,9 @@ export function Wizard({ token, say, onExit, onNeedOnboarding, onNeedLogin, onSu
         },
 
         {
-            t: "Reach and promotion", s: "Choose how much to promote. Charged only when an order is generated.",
-            ok: Array.isArray(P.ms),
-            h: () => <MarketingServicePicker value={P.ms} onChange={(v) => set("ms", v)} legacyPercent={null} exampleOrderValue={pk * (Number(P.moq) || 1)} error={false} />
+            t: "Get more orders", s: "Pay a commission only when you get an order. No order, no charge.",
+            ok: isValidCommission(P.cp),
+            h: () => <CommissionPicker value={P.cp} onChange={(v) => set("cp", v)} />
         },
 
         {
@@ -867,7 +866,8 @@ export function Wizard({ token, say, onExit, onNeedOnboarding, onNeedLogin, onSu
                     {R(2, "Price", `₹${P.price} per ${P.basis === "per_unit" ? P.u : P.basis === "per_pack" ? "Pack" : "Master Pack"} · GST ${P.gst}%${P.inc ? " included" : " extra"} · valid ${vh?.label || ""}${P.sl.length ? ` · ${P.sl.length} slab(s)` : ""}`)}
                     {R(3, "Delivery", `${P.ful === "ready_stock" ? "Ready stock" : "Made-to-order"} · from ${P.dp}${P.dd ? ` (${P.dd})` : ""} · ${summarizeDelivery(P.dl)}`)}
                     {R(4, "Terms", `${pol.ret.find((o) => o.key === P.ret)?.label || ""} · ${pol.war.find((o) => o.key === P.war)?.label || ""}`)}
-                    {R(5, "Promotion", `${Array.isArray(P.ms) ? P.ms.length : 0} service(s) selected`)}
+                    {/* {R(5, "Promotion", `${Array.isArray(P.ms) ? P.ms.length : 0} service(s) selected`)} */}
+                    {R(5, "Commission", `${Number(P.cp)}% per order`)}
                     {R(6, "Buyer access", P.ba.mode === "restricted"
                         ? `Selected buyers only · ${P.ba.buyers.length} buyer(s)`
                         : `Everyone · ${P.ba.buyers.filter((b) => b.override).length} custom price(s)`)}
@@ -892,7 +892,7 @@ export function Wizard({ token, say, onExit, onNeedOnboarding, onNeedLogin, onSu
                 brandItemMatch: P.match, genericProductBrandId: locked ? (locked.id || null) : (P.match?.id || null), hsnCode: "", gstPercent: Number(P.gst),
                 basePrice: String(P.price), priceBasis: P.basis, gstInclusive: !!P.inc, freightIncluded: !!P.fr,
                 validityHours: resolveValidityHours(P.val),
-                marketingServices: Array.isArray(P.ms) ? normalizeServiceKeys(P.ms) : null, marketingLegacyPercent: null,
+                marketingCommissionPercent: parseCommission(P.cp),
                 sampleAvailable: !!P.sm, sampleQuantity: P.sm ? String(P.sq) : "", sampleUnitBasis: "per_unit",
                 priceSlabs: P.sl.filter((s) => s.minQty && s.discountPercent),
                 stockType: P.ful, stockQuantity: made ? "" : String(P.stock), stockQuantityBasis: P.op ? "per_master_pack" : "per_pack",

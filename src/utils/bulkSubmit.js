@@ -2,7 +2,8 @@
 // Builds exactly the payload the add-product wizard sends, so the backend treats a bulk item like any listing.
 import { buildDispatching } from "../components/grow/GrowDeliveryPicker.jsx";
 import { resolveValidityHours } from "../shared/listingValidity.js";
-import { normalizeServiceKeys } from "../shared/marketingServices.js";
+import { commissionOf } from "./bulkSchema.js";
+// import { normalizeServiceKeys } from "../shared/marketingServices.js";
 
 // match: the catalogue match ({ id, ... }) or null. india: { name, code }. seller: seller profile (dispatch fields).
 export function buildPayload(P, { india, seller, match }) {
@@ -15,7 +16,7 @@ export function buildPayload(P, { india, seller, match }) {
         brandItemMatch: match || null, genericProductBrandId: match?.id || null, hsnCode: "", gstPercent: Number(P.gst),
         basePrice: String(P.price), priceBasis: P.basis, gstInclusive: !!P.inc, freightIncluded: !!P.fr,
         validityHours: resolveValidityHours(P.val),
-        marketingServices: Array.isArray(P.ms) ? normalizeServiceKeys(P.ms) : null, marketingLegacyPercent: null,
+        marketingCommissionPercent: commissionOf(P),
         sampleAvailable: !!P.sm, sampleQuantity: P.sm ? String(P.sq) : "", sampleUnitBasis: "per_unit",
         priceSlabs: [], // bulk uploads never carry quantity discounts
         stockType: P.ful, stockQuantity: made ? "" : String(P.stock), stockQuantityBasis: P.op ? "per_master_pack" : "per_pack",
